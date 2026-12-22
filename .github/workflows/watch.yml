@@ -32,6 +32,9 @@ on:
 
 permissions: {}
 
+env:
+  NOTIFY_USER: pratyansh-agrawal # tagged in a commit comment after every run
+
 # Scheduled runs share state, so they queue. Ad-hoc runs keep no state and can overlap.
 concurrency:
   group: watch-${{ inputs.upstream && github.run_id || 'scheduled' }}
@@ -112,7 +115,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
-      contents: write # commits state.json to the state branch
+      contents: write # commits state.json to the state branch and comments on the commit
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -149,9 +152,18 @@ jobs:
     if: ${{ failure() && (needs.scan.result == 'failure' || needs.report.result == 'failure') }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    permissions: {}
+    permissions:
+      contents: write # comments on the commit
     steps:
+      - name: Comment on the commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/comments" --silent \
+            -f body="@$NOTIFY_USER ⚠️ The upstream watch failed, so there may be no result for this run. [Open the run]($RUN_URL)"
       - name: Post to Slack
+        if: ${{ !cancelled() }}
         env:
           SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}

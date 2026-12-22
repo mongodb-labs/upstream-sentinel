@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { loadTargets, parseConfig } from "../src/config.ts";
 import { isSemverBreaking, versionsBetween } from "../src/npm.ts";
-import { mdText, slackText } from "../src/render.ts";
+import { mdText, renderComment, slackText, type TargetReport } from "../src/render.ts";
 
 test("third-party text can't ping, link or format", () => {
   assert.equal(slackText("<!channel> <https://x|y> `a`"), "&lt;!channel&gt; &lt;https://x y&gt; a");
@@ -29,4 +29,22 @@ test("version ranges", () => {
   assert.equal(isSemverBreaking("0.23.2", "0.25.0"), true);
   assert.equal(isSemverBreaking("0.3.332", "0.3.355"), false);
   assert.equal(isSemverBreaking("1.2.0", "1.9.0"), false);
+});
+
+test("the comment tags only the user and answers whether the release breaks", () => {
+  const mention = { key: "k", type: "issue", title: "ping @other", url: "https://github.com/o/r/issues/1", author: "a", updatedAt: "", keywords: ["x"], snippet: "" };
+  const report = (over: object, scan: object = {}) => ({
+    reasons: [], verdictIsNews: true, ...over,
+    scan: { target: { upstream: "o/r", package: "p", keywords: ["x"] }, mentions: [mention], errors: [], release: { package: "p", baseline: "1.0.0", candidate: "2.0.0" }, ...scan },
+  }) as unknown as TargetReport;
+  const body = (r: TargetReport) => renderComment([r], "t", "https://run", "me");
+
+  const breaking = body(report({ verdict: "breaking", reasons: ["`build` fails"] }));
+  assert.match(breaking, /^@me /);
+  assert.match(breaking, /Breaking change\?\*\* 🔴 Yes\. `p` 1\.0\.0 → 2\.0\.0\n/);
+  assert.ok(!breaking.includes("@other") && !breaking.includes("https://github.com/o/r/issues"), breaking);
+
+  assert.match(body(report({ verdict: "suspect", verdictIsNews: false })), /🟡 Possibly.*already reported/);
+  assert.match(body(report({}, { release: undefined, errors: ["npm: down"] })), /Can't tell[^]*npm: down/);
+  assert.match(body(report({}, { release: { package: "p", baseline: "1.0.0", upToDate: true } })), /🟢 No\..*up to date/);
 });

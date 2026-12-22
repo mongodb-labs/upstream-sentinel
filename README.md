@@ -1,6 +1,6 @@
 # upstream-sentinel
 
-Watches public GitHub repositories once a day and posts a Slack summary of:
+Watches public GitHub repositories once a day and reports, in a commit comment and on Slack:
 
 - **Mentions:** issues, pull requests, comments, inline review comments and discussions that contain your keywords.
 - **Breaking releases:** whether the latest npm release of a package is likely to break a repository that depends on it.
@@ -16,9 +16,10 @@ It never opens issues or pull requests, and never changes the repositories it re
    gh secret set SLACK_WEBHOOK_URL
    ```
 
-   Without it, reports appear only in the run summary.
+   Without it, reports appear only in the commit comment and the run summary.
 
-3. Start a first run with `gh workflow run watch.yml`.
+3. Set `NOTIFY_USER` in `.github/workflows/watch.yml` to the GitHub user to tag.
+4. Start a first run with `gh workflow run watch.yml`.
 
 No other credentials are needed. The built-in `GITHUB_TOKEN` can read public repositories.
 
@@ -71,11 +72,13 @@ gh api repos/mongodb-labs/upstream-sentinel/actions/workflows/watch.yml/dispatch
 |---|---|---|
 | `scan` | Reads mentions, release notes and package types. Runs no third-party code | read |
 | `verify` | Installs the new version in a temporary clone of the dependent and runs its checks | read, no secrets |
-| `report` | Decides the verdict, posts to Slack, then saves state | Slack secret, write |
+| `report` | Decides the verdict, posts to Slack, comments on the commit, then saves state | Slack secret, write |
 
-State is one file, `state.json`, on the `state` branch: the last scan time, items already reported, and past verdicts. It is saved only after Slack accepts the message, so a failure can repeat a message but not lose one. Delete the branch to start over. Reports are kept as artifacts for 14 days.
+State is one file, `state.json`, on the `state` branch: the last scan time, items already reported, and past verdicts. It is saved only after the Slack message and the comment are accepted, so a failure can repeat a message but not lose one. Delete the branch to start over. Reports are kept as artifacts for 14 days.
 
-Scheduled runs post when there is something new, plus every Monday to show the watcher is alive.
+Every run, including manual and failed ones, tags `NOTIFY_USER` in a comment on the commit it ran from. The comment says whether the release looks breaking and lists new mentions. All comments are listed at `https://github.com/<owner>/<repo>/comments`.
+
+On Slack, scheduled runs post only when there is something new, plus every Monday to show the watcher is alive.
 
 ## Limits
 

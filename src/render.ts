@@ -78,6 +78,50 @@ export function renderSlack(reports: TargetReport[], title: string, runUrl: stri
   return { text: title, blocks };
 }
 
+const ANSWER: Record<Verdict, string> = {
+  breaking: "Yes",
+  suspect: "Possibly. No break is confirmed, but there are warning signs",
+  clean: "No",
+  unknown: "Can't tell, part of the analysis couldn't run",
+};
+
+function breakingAnswer(r: TargetReport): string {
+  const { target, release } = r.scan;
+  if (!target.package) return "Not checked, no package is set for this target";
+  if (!release) return `⚪ ${ANSWER.unknown}`;
+  if (release.upToDate) return `🟢 No. \`${release.package}\` is up to date at ${release.baseline}`;
+  const repeat = r.verdictIsNews ? "" : " (already reported)";
+  return `${ICON[r.verdict!]} ${ANSWER[r.verdict!]}. \`${release.package}\` ${release.baseline} → ${release.candidate}${repeat}`;
+}
+
+/** Links go through redirect.github.com so GitHub doesn't add a backlink to the upstream thread. */
+const quietLink = (url: string) => url.replace(/^https:\/\/github\.com\//, "https://redirect.github.com/");
+
+export function renderComment(reports: TargetReport[], title: string, runUrl: string, user: string): string {
+  const out = [`@${user} **${mdText(title)}**`, ""];
+  for (const r of reports.slice(0, MAX_TARGETS)) {
+    const { target, mentions } = r.scan;
+    out.push(`### ${target.upstream}${target.dependent ? ` → ${target.dependent}` : ""}`, "");
+    out.push(`**Breaking change?** ${breakingAnswer(r)}`, "");
+    out.push(...r.reasons.slice(0, MAX_REASONS).map((x) => `- ${mdText(x.replaceAll("->", "→"))}`));
+    if (r.reasons.length > MAX_REASONS) out.push(`- and ${r.reasons.length - MAX_REASONS} more in the full report`);
+    // The verdict's reasons already list every other error.
+    const errors = r.scan.errors.filter((e) => !r.verdict || e.startsWith("mentions:"));
+    out.push(...errors.map((e) => `- ⚠️ ${mdText(e)}`), "");
+    if (target.keywords.length) {
+      out.push(`**New mentions:** ${mentions.length}`, "");
+      out.push(...mentions.slice(0, MAX_MENTIONS).map(
+        (m) => `- [${mdText(m.title, 90) || m.type}](${quietLink(m.url)}) (${m.type}, ${m.keywords.map((k) => mdText(k)).join(", ")})`,
+      ));
+      if (mentions.length > MAX_MENTIONS) out.push(`- and ${mentions.length - MAX_MENTIONS} more in the full report`);
+      out.push("");
+    }
+  }
+  if (reports.length > MAX_TARGETS) out.push(`${reports.length - MAX_TARGETS} more target(s) in the full report.`, "");
+  out.push(`[Full report](${runUrl})`);
+  return out.join("\n");
+}
+
 function mentionLines(mentions: Mention[]): string[] {
   return mentions.flatMap((m) => [
     `- [${mdText(m.title, 150) || m.type}](${m.url}) (${m.type} by ${mdText(m.author)}, ${m.updatedAt.slice(0, 10)}): **${m.keywords.map((k) => mdText(k)).join(", ")}**`,

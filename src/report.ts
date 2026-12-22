@@ -1,7 +1,8 @@
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
+import { gh } from "./github.ts";
 import { request } from "./http.ts";
 import { pruneSeen } from "./mentions.ts";
-import { isNews, renderMarkdown, renderSlack, type TargetReport } from "./render.ts";
+import { isNews, renderComment, renderMarkdown, renderSlack, type TargetReport } from "./render.ts";
 import { MAX_VERDICTS, readState, targetState, writeState } from "./state.ts";
 import type { Scan, State, TargetScan, VerifyResult } from "./types.ts";
 import { decide } from "./verdict.ts";
@@ -95,6 +96,16 @@ else if (!process.env.SLACK_WEBHOOK_URL) console.log("::notice::SLACK_WEBHOOK_UR
 else {
   await postToSlack(process.env.SLACK_WEBHOOK_URL, slack);
   console.log("Slack: posted");
+}
+
+// Workflow runs can't be commented on, so the comment goes on the commit the run used.
+const { NOTIFY_USER, GITHUB_REPOSITORY, GITHUB_SHA } = process.env;
+if (NOTIFY_USER && GITHUB_REPOSITORY && GITHUB_SHA) {
+  const comment = await gh<{ html_url: string }>(`/repos/${GITHUB_REPOSITORY}/commits/${GITHUB_SHA}/comments`, {
+    method: "POST",
+    body: { body: renderComment(reports, title, runUrl, NOTIFY_USER) },
+  });
+  console.log(`Comment: ${comment.html_url}`);
 }
 
 // Only after delivery: a failed post leaves state untouched, so the next run reports the same items again.
