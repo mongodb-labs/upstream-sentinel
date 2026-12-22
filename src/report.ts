@@ -1,49 +1,14 @@
-import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
+import { loadSummaries } from "./ai.ts";
+import { assess } from "./assess.ts";
 import { gh } from "./github.ts";
 import { request } from "./http.ts";
 import { pruneSeen } from "./mentions.ts";
 import { isNews, renderComment, renderMarkdown, renderSlack, type TargetReport } from "./render.ts";
 import { MAX_VERDICTS, readState, targetState, writeState } from "./state.ts";
-import type { Scan, State, TargetScan, VerifyResult } from "./types.ts";
-import { decide } from "./verdict.ts";
+import type { Scan, State } from "./types.ts";
 
 const MAX_SUMMARY_BYTES = 1_000_000;
-
-/** The file comes from a job that ran third-party code, so its shape is checked before use. */
-function parseVerify(text: string): VerifyResult {
-  const raw = JSON.parse(text);
-  const status = (v: unknown) => (v === "pass" ? "pass" : "fail");
-  return {
-    peerConflict: raw.peerConflict === true,
-    error: raw.error === undefined ? undefined : String(raw.error).slice(0, 500),
-    checks: (Array.isArray(raw.checks) ? raw.checks : []).slice(0, 20).map((c: any) => ({
-      name: String(c.name).slice(0, 80),
-      baseline: status(c.baseline),
-      candidate: status(c.candidate),
-      output: c.output === undefined ? undefined : String(c.output).slice(0, 6000),
-    })),
-  };
-}
-
-function assess(scan: TargetScan, state: State): TargetReport {
-  const { release } = scan;
-  if (!release || release.upToDate) return { scan, reasons: [], verdictIsNews: false };
-  const file = `out/verify-${release.verify?.index}.json`;
-  let verify: VerifyResult | undefined;
-  if (release.verify && existsSync(file)) {
-    try {
-      verify = parseVerify(readFileSync(file, "utf8"));
-    } catch {
-      verify = { checks: [], peerConflict: false, error: "the verification result was unreadable" };
-    }
-  }
-  const errors = scan.errors.filter((e) => !e.startsWith("mentions:"));
-  const { verdict, reasons } = release.cached ?? decide(release, verify, errors);
-  const last = targetState(state, scan.target.id).verdicts.findLast(
-    (v) => v.baseline === release.baseline && v.candidate === release.candidate,
-  );
-  return { scan, verdict, reasons, verify, verdictIsNews: last?.verdict !== verdict };
-}
 
 function advance(state: State, scan: Scan, reports: TargetReport[]): void {
   for (const r of reports) {
@@ -76,6 +41,7 @@ async function postToSlack(webhook: string, payload: unknown): Promise<void> {
 const scan = JSON.parse(readFileSync("out/scan.json", "utf8")) as Scan;
 const state: State = scan.mode === "scheduled" ? await readState() : { version: 1, targets: {} };
 const reports = scan.targets.map((t) => assess(t, state));
+loadSummaries(reports);
 const title = `Upstream watch ${scan.startedAt.slice(0, 10)}`;
 const runUrl = `${process.env.GITHUB_SERVER_URL}/${process.env.GITHUB_REPOSITORY}/actions/runs/${process.env.GITHUB_RUN_ID}`;
 

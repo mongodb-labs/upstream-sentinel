@@ -21,6 +21,8 @@ export interface Mention {
   updatedAt: string;
   keywords: string[];
   snippet: string;
+  /** A longer excerpt, for the AI summary. */
+  context?: string;
 }
 
 export interface ApiChange {
@@ -86,6 +88,8 @@ export interface ReleaseScan {
   api?: ApiDiff;
   usages: Usage[];
   notes: NoteHit[];
+  /** Full release notes, for the AI summary. */
+  noteBodies?: { version: string; text: string }[];
   versionsWithoutNotes: string[];
   semverBreaking: boolean;
   outsidePeerRange?: string;
@@ -108,6 +112,14 @@ export interface Scan {
   notify: boolean;
   startedAt: string;
   targets: TargetScan[];
+}
+
+/** Written by a model from untrusted text: escape it, and never base a decision on it. */
+export interface AiSummary {
+  summary: string;
+  nextStep?: string;
+  /** Notes on mentions, by mention key. */
+  mentions: Record<string, string>;
 }
 
 export type Verdict = "breaking" | "suspect" | "clean" | "unknown";

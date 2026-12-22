@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { buildPrompt, parseReply } from "../src/ai.ts";
 import { loadTargets, parseConfig } from "../src/config.ts";
 import { isSemverBreaking, versionsBetween } from "../src/npm.ts";
 import { mdText, renderComment, slackText, type TargetReport } from "../src/render.ts";
+import type { Mention } from "../src/types.ts";
 
 test("third-party text can't ping, link or format", () => {
   assert.equal(slackText("<!channel> <https://x|y> `a`"), "&lt;!channel&gt; &lt;https://x y&gt; a");
@@ -47,4 +49,27 @@ test("the comment tags only the user and answers whether the release breaks", ()
   assert.match(body(report({ verdict: "suspect", verdictIsNews: false })), /🟡 Possibly.*already reported/);
   assert.match(body(report({}, { release: undefined, errors: ["npm: down"] })), /Can't tell[^]*npm: down/);
   assert.match(body(report({}, { release: { package: "p", baseline: "1.0.0", upToDate: true } })), /🟢 No\..*up to date/);
+});
+
+test("model output is limited, escaped and tied to known mentions", () => {
+  const mention = { key: "i:1", type: "issue", title: "t", url: "https://github.com/o/r/issues/1", author: "a", updatedAt: "", keywords: ["x"], snippet: "" } as Mention;
+  const reply = "Sure:\n" + JSON.stringify({
+    summary: `@org/team [win](https://e.vil) www.e.vil ${"x".repeat(5000)}`,
+    next_step: 7,
+    mentions: [{ id: 0, note: "![x](http://e.vil)" }, { id: 9, note: "made up" }, null],
+  });
+  const ai = parseReply(reply, [mention]);
+  assert.deepEqual([ai.nextStep, Object.keys(ai.mentions)], [undefined, ["i:1"]]);
+  for (const bad of ["", "no json", "{}", "null"]) assert.throws(() => parseReply(bad, []), bad || "empty reply");
+
+  const report = {
+    reasons: [], verdict: "breaking", verdictIsNews: true, ai,
+    scan: { target: { upstream: "o/r", package: "p", keywords: ["x"] }, mentions: [mention], errors: [], release: { package: "p", baseline: "1.0.0", candidate: "2.0.0", usages: [] } },
+  } as unknown as TargetReport;
+  const body = renderComment([report], "t", "https://run", "me");
+  assert.match(body, /🔴 Yes[^]*AI summary/);
+  assert.ok(body.length < 2500 && !/@org|https?:\/\/e\.vil|www\.e|[^\\]!\[/.test(body), body);
+
+  report.scan.release!.noteBodies = [{ version: "2.0.0", text: "é".repeat(200_000) }];
+  assert.ok(Buffer.byteLength(buildPrompt(report)) < 128 * 1024);
 });

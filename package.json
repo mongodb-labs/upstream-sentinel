@@ -10,6 +10,7 @@
   "scripts": {
     "scan": "node src/scan.ts",
     "verify": "node src/verify.ts",
+    "summarize": "node src/summarize.ts",
     "report": "node src/report.ts",
     "typecheck": "tsc --noEmit",
     "test": "node --test 'test/*.test.ts'"

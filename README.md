@@ -21,7 +21,7 @@ It never opens issues or pull requests, and never changes the repositories it re
 3. Set `NOTIFY_USER` in `.github/workflows/watch.yml` to the GitHub user to tag.
 4. Start a first run with `gh workflow run watch.yml`.
 
-No other credentials are needed. The built-in `GITHUB_TOKEN` can read public repositories.
+No other credentials are needed. The built-in `GITHUB_TOKEN` can read public repositories and call Copilot. For the AI summary, the organization must allow "Copilot CLI billed to the organization"; without it, reports go out with no summary.
 
 ## Targets
 
@@ -50,6 +50,15 @@ The version in the dependent's `package-lock.json` is compared with the `latest`
 
 Behaviour changes that types and unit tests don't cover can be missed.
 
+## AI summary
+
+When there is a new verdict or mention, Copilot explains the evidence in a short, labelled paragraph. It never decides the verdict.
+
+- It reads text that anyone can write upstream, so it runs with no tools, in a job with no secrets or repository write access. Its reply is escaped before it is published.
+- It can be wrong. Check the evidence in the full report before acting on it.
+- Usage is billed to the organization, capped at 30 AI credits per call, with at most two calls per target.
+- If it fails, the report goes out without it.
+
 ## Running it from another system
 
 Start a run with inputs to check one target without touching the config or saved state:
@@ -72,6 +81,7 @@ gh api repos/mongodb-labs/upstream-sentinel/actions/workflows/watch.yml/dispatch
 |---|---|---|
 | `scan` | Reads mentions, release notes and package types. Runs no third-party code | read |
 | `verify` | Installs the new version in a temporary clone of the dependent and runs its checks | read, no secrets |
+| `summarize` | Asks Copilot to explain the evidence | read, Copilot requests, no secrets |
 | `report` | Decides the verdict, posts to Slack, comments on the commit, then saves state | Slack secret, write |
 
 State is one file, `state.json`, on the `state` branch: the last scan time, items already reported, and past verdicts. It is saved only after the Slack message and the comment are accepted, so a failure can repeat a message but not lose one. Delete the branch to start over. Reports are kept as artifacts for 14 days.

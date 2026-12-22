@@ -1,4 +1,4 @@
-import type { Mention, ReleaseScan, TargetScan, Verdict, VerifyResult } from "./types.ts";
+import type { AiSummary, Mention, ReleaseScan, TargetScan, Verdict, VerifyResult } from "./types.ts";
 import { usagesOf } from "./verdict.ts";
 
 export interface TargetReport {
@@ -8,12 +8,15 @@ export interface TargetReport {
   verify?: VerifyResult;
   /** The verdict is new or differs from the last one reported for these versions. */
   verdictIsNews: boolean;
+  /** Absent when there was nothing new to summarize. */
+  ai?: AiSummary | "unavailable";
 }
 
 const ICON: Record<Verdict, string> = { breaking: "🔴", suspect: "🟡", clean: "🟢", unknown: "⚪" };
 const MAX_MENTIONS = 8;
 const MAX_REASONS = 6;
 const MAX_TARGETS = 12;
+const MAX_AI = 900;
 
 const clip = (text: string, max: number) => (text.length > max ? `${text.slice(0, max - 1)}…` : text);
 
@@ -32,6 +35,7 @@ export function mdText(text: string, max = 400): string {
     .replace(/</g, "&lt;")
     .replace(/[\\`*_[\]|!#~]/g, "\\$&")
     .replace(/@/g, "@\u200b")
+    .replace(/\bwww\./gi, "www\u200b.")
     .replace(/:\/\//g, ":\u200b//");
 }
 
@@ -59,6 +63,7 @@ export function renderSlack(reports: TargetReport[], title: string, runUrl: stri
     }
     if (errors.length && !(r.verdict && r.verdictIsNews)) lines.push(...errors.map((e) => `⚠️ ${slackText(e)}`));
     blocks.push(section(lines.join("\n")));
+    if (typeof r.ai === "object") blocks.push(section(`*AI summary:* ${slackText(r.ai.summary, MAX_AI)}`));
     if (mentions.length) {
       const shown = mentions.slice(0, MAX_MENTIONS).map(
         (m) => `• <${m.url}|${slackText(m.title, 90) || m.type}> (${m.type}, ${m.keywords.map((k) => slackText(k)).join(", ")})`,
@@ -77,6 +82,17 @@ export function renderSlack(reports: TargetReport[], title: string, runUrl: stri
   });
   return { text: title, blocks };
 }
+
+/** Kept apart from the verdict and labelled, so it isn't mistaken for a check result. */
+function aiLines(ai: TargetReport["ai"]): string[] {
+  if (!ai) return [];
+  if (ai === "unavailable") return ["_AI summary unavailable for this run._", ""];
+  const out = [`**AI summary:** ${mdText(ai.summary, MAX_AI)}`, ""];
+  if (ai.nextStep) out.push(`**Suggested next step (AI):** ${mdText(ai.nextStep, MAX_AI)}`, "");
+  return out;
+}
+
+const aiNote = (r: TargetReport, m: Mention) => (typeof r.ai === "object" ? r.ai.mentions[m.key] : undefined);
 
 const ANSWER: Record<Verdict, string> = {
   breaking: "Yes",
@@ -102,7 +118,7 @@ export function renderComment(reports: TargetReport[], title: string, runUrl: st
   for (const r of reports.slice(0, MAX_TARGETS)) {
     const { target, mentions } = r.scan;
     out.push(`### ${target.upstream}${target.dependent ? ` → ${target.dependent}` : ""}`, "");
-    out.push(`**Breaking change?** ${breakingAnswer(r)}`, "");
+    out.push(`**Breaking change?** ${breakingAnswer(r)}`, "", ...aiLines(r.ai));
     out.push(...r.reasons.slice(0, MAX_REASONS).map((x) => `- ${mdText(x.replaceAll("->", "→"))}`));
     if (r.reasons.length > MAX_REASONS) out.push(`- and ${r.reasons.length - MAX_REASONS} more in the full report`);
     // The verdict's reasons already list every other error.
@@ -111,7 +127,7 @@ export function renderComment(reports: TargetReport[], title: string, runUrl: st
     if (target.keywords.length) {
       out.push(`**New mentions:** ${mentions.length}`, "");
       out.push(...mentions.slice(0, MAX_MENTIONS).map(
-        (m) => `- [${mdText(m.title, 90) || m.type}](${quietLink(m.url)}) (${m.type}, ${m.keywords.map((k) => mdText(k)).join(", ")})`,
+        (m) => `- [${mdText(m.title, 90) || m.type}](${quietLink(m.url)}) (${m.type}, ${m.keywords.map((k) => mdText(k)).join(", ")})${aiNote(r, m) ? `. AI: ${mdText(aiNote(r, m)!, 200)}` : ""}`,
       ));
       if (mentions.length > MAX_MENTIONS) out.push(`- and ${mentions.length - MAX_MENTIONS} more in the full report`);
       out.push("");
@@ -122,9 +138,10 @@ export function renderComment(reports: TargetReport[], title: string, runUrl: st
   return out.join("\n");
 }
 
-function mentionLines(mentions: Mention[]): string[] {
-  return mentions.flatMap((m) => [
+function mentionLines(r: TargetReport): string[] {
+  return r.scan.mentions.flatMap((m) => [
     `- [${mdText(m.title, 150) || m.type}](${m.url}) (${m.type} by ${mdText(m.author)}, ${m.updatedAt.slice(0, 10)}): **${m.keywords.map((k) => mdText(k)).join(", ")}**`,
+    ...(aiNote(r, m) ? [`  - AI: ${mdText(aiNote(r, m)!, 200)}`] : []),
     `  > ${mdText(m.snippet)}`,
   ]);
 }
@@ -173,9 +190,10 @@ export function renderMarkdown(reports: TargetReport[], title: string): string {
   for (const r of reports) {
     const { target, release, mentions, errors } = r.scan;
     out.push(`## ${target.upstream}${target.dependent ? ` → ${target.dependent}` : ""}`, "");
+    out.push(...aiLines(r.ai));
     if (release) out.push("### Release", "", ...releaseLines(r, release), "");
     if (target.keywords.length) {
-      out.push(`### Mentions (${mentions.length} new)`, "", ...(mentions.length ? mentionLines(mentions) : ["None."]), "");
+      out.push(`### Mentions (${mentions.length} new)`, "", ...(mentions.length ? mentionLines(r) : ["None."]), "");
     }
     if (errors.length) out.push("### Errors", "", ...errors.map((e) => `- ${mdText(e)}`), "");
   }

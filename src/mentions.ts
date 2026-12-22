@@ -53,6 +53,7 @@ export function matchItems(items: Item[], keywords: string[], seen: TargetState[
       ...rest,
       keywords: fresh.map(([k]) => k),
       snippet: text.slice(Math.max(0, at - 80), at + 160).replace(/\s+/g, " ").trim(),
+      context: text.slice(Math.max(0, at - 700), at + 800),
     });
   }
   return out;
