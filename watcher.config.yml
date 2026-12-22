@@ -1,0 +1,15 @@
+# Targets for the daily run. Manual runs can override this with workflow inputs.
+defaults:
+  # How far back the first run looks for mentions. Later runs continue from the last one.
+  lookback_days: 7
+  keywords:
+    - mongodb
+    - mongo
+    - atlas
+    - SessionStore
+    - session store
+
+targets:
+  - upstream: openai/openai-agents-js
+    package: "@openai/agents-core"
+    dependent: mongodb/openai-agents-js

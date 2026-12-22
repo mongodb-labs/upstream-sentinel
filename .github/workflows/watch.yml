@@ -1,0 +1,161 @@
+name: Watch
+run-name: Watch ${{ inputs.upstream || 'configured targets' }} ${{ inputs.request_id }}
+
+on:
+  schedule:
+    - cron: "17 4 * * *" # 09:47 IST. Off the hour, when scheduled runs are less often delayed.
+  workflow_dispatch:
+    inputs:
+      upstream:
+        description: Upstream repo (owner/name or URL). Leave empty to run watcher.config.yml
+        type: string
+      package:
+        description: npm package to check for breaking releases
+        type: string
+      dependent:
+        description: Public repo that depends on the package
+        type: string
+      keywords:
+        description: Comma-separated keywords
+        type: string
+      lookback_days:
+        description: Days of issues to search
+        type: string
+        default: "7"
+      notify:
+        description: Post the result to Slack
+        type: boolean
+        default: true
+      request_id:
+        description: Caller's ID, shown in the run name and report.json
+        type: string
+
+permissions: {}
+
+# Scheduled runs share state, so they queue. Ad-hoc runs keep no state and can overlap.
+concurrency:
+  group: watch-${{ inputs.upstream && github.run_id || 'scheduled' }}
+  cancel-in-progress: false
+
+jobs:
+  scan:
+    name: Scan
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    outputs:
+      matrix: ${{ steps.scan.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - run: npm ci --ignore-scripts --omit=dev
+      - id: scan
+        run: npm run scan
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          INPUT_UPSTREAM: ${{ inputs.upstream }}
+          INPUT_PACKAGE: ${{ inputs.package }}
+          INPUT_DEPENDENT: ${{ inputs.dependent }}
+          INPUT_KEYWORDS: ${{ inputs.keywords }}
+          INPUT_LOOKBACK_DAYS: ${{ inputs.lookback_days }}
+          INPUT_NOTIFY: ${{ inputs.notify }}
+          INPUT_REQUEST_ID: ${{ inputs.request_id }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: scan
+          path: out/scan.json
+          retention-days: 14
+
+  # Installs and runs third-party code. Keep secrets, write permissions and caches out of this job.
+  verify:
+    name: Verify ${{ matrix.request.dependent }}
+    needs: scan
+    if: needs.scan.outputs.matrix != '[]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        request: ${{ fromJSON(needs.scan.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - run: npm ci --ignore-scripts --omit=dev
+      - run: npm run verify
+        env:
+          VERIFY_REQUEST: ${{ toJSON(matrix.request) }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: verify-${{ matrix.request.index }}
+          path: out/verify-${{ matrix.request.index }}.json
+          retention-days: 14
+
+  report:
+    name: Report
+    needs: [scan, verify]
+    # A failed verification is reported as "not checked", so it must not stop the report.
+    if: ${{ !cancelled() && needs.scan.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write # commits state.json to the state branch
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - run: npm ci --ignore-scripts --omit=dev
+      # By name, so the job that ran third-party code can't replace scan.json.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: verify-*
+          path: out
+          merge-multiple: true
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: scan
+          path: out
+      - run: npm run report
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: report
+          path: out/report.*
+          retention-days: 14
+
+  notify-failure:
+    name: Notify failure
+    needs: [scan, verify, report]
+    if: ${{ failure() && (needs.scan.result == 'failure' || needs.report.result == 'failure') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Post to Slack
+        env:
+          SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          [ -n "$SLACK_WEBHOOK_URL" ] || { echo "SLACK_WEBHOOK_URL is not set"; exit 0; }
+          curl -fsS --retry 3 -H 'content-type: application/json' \
+            -d "{\"text\":\"⚠️ upstream-watcher failed: <$RUN_URL|open the run>\"}" "$SLACK_WEBHOOK_URL"

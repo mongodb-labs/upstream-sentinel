@@ -1,2 +1,96 @@
-# upstream-sentinel
-Watcher for upstream dependency change
+# upstream-watcher
+
+Watches public GitHub repositories once a day and posts a Slack summary of:
+
+- **Mentions:** issues, pull requests, comments, inline review comments and discussions that contain your keywords.
+- **Breaking releases:** whether the latest npm release of a package is likely to break a repository that depends on it.
+
+It never opens issues or pull requests, and never changes the repositories it reads.
+
+## Setup
+
+1. Edit `watcher.config.yml`.
+2. Create a Slack [incoming webhook](https://api.slack.com/messaging/webhooks) and store it:
+
+   ```sh
+   gh secret set SLACK_WEBHOOK_URL
+   ```
+
+   Without it, reports appear only in the run summary.
+
+3. Start a first run with `gh workflow run watch.yml`.
+
+No other credentials are needed. The built-in `GITHUB_TOKEN` can read public repositories.
+
+## Targets
+
+| Field | Required | Meaning |
+|---|---|---|
+| `upstream` | yes | Repository to watch, `owner/name` |
+| `keywords` | this or `package` | Words to look for |
+| `package` | this or `keywords` | npm package that `upstream` publishes |
+| `dependent` | no | Public repository that uses `package`. Without it, the latest release is compared with the previous one and nothing is run |
+| `branch` | no | Branch of `dependent`; the default branch if omitted |
+| `checks` | no | npm scripts to run in `dependent`. Default: those of `typecheck`, `build`, and `test:unit` (or `test`) that exist |
+| `lookback_days` | no | How far back the first run looks; 7 by default |
+
+Keywords ignore case and match whole words, including parts of identifiers: `mongodb` matches `MongoDBSession`, and `atlas` doesn't match `atlassian`.
+
+## Verdicts
+
+The version in the dependent's `package-lock.json` is compared with the `latest` version on npm. The first rule that applies wins.
+
+| Verdict | Meaning |
+|---|---|
+| 🔴 breaking | A check passes on the current version and fails on the new one, or an export the dependent imports was removed |
+| 🟡 suspect | Something changed that could matter: other API changes, a breaking semver bump, a version outside the peer range, or flagged release notes |
+| ⚪ unknown | No warning signs, but part of the analysis couldn't run |
+| 🟢 clean | Everything ran and found nothing |
+
+Behaviour changes that types and unit tests don't cover can be missed.
+
+## Running it from another system
+
+Start a run with inputs to check one target without touching the config or saved state:
+
+```sh
+gh api repos/OWNER/upstream-watcher/actions/workflows/watch.yml/dispatches \
+  -f ref=main \
+  -f 'inputs[upstream]=openai/openai-agents-js' \
+  -f 'inputs[package]=@openai/agents-core' \
+  -f 'inputs[dependent]=mongodb/openai-agents-js' \
+  -f 'inputs[keywords]=mongodb,atlas' \
+  -f 'inputs[request_id]=abc123'
+```
+
+`request_id` appears in the run name. The `report` artifact contains `report.json` and `report.md`. The caller needs a token with `actions: write` on this repository, so keep it on a server and out of browser code.
+
+## How it works
+
+| Job | Does | Access |
+|---|---|---|
+| `scan` | Reads mentions, release notes and package types. Runs no third-party code | read |
+| `verify` | Installs the new version in a temporary clone of the dependent and runs its checks | read, no secrets |
+| `report` | Decides the verdict, posts to Slack, then saves state | Slack secret, write |
+
+State is one file, `state.json`, on the `state` branch: the last scan time, items already reported, and past verdicts. It is saved only after Slack accepts the message, so a failure can repeat a message but not lose one. Delete the branch to start over. Reports are kept as artifacts for 14 days.
+
+Scheduled runs post when there is something new, plus every Monday to show the watcher is alive.
+
+## Limits
+
+- Dependents must be public and have a `package-lock.json` at the root.
+- Pull request review summaries aren't searched, only inline review comments.
+- In each discussion, the latest 50 comments and the latest 20 replies to each are searched.
+- In a public repository, GitHub disables schedules after 60 days without activity.
+
+## Development
+
+Needs Node.js 24 or later.
+
+```sh
+npm ci
+npm run typecheck
+npm test
+INPUT_UPSTREAM=owner/name INPUT_KEYWORDS=word GITHUB_TOKEN=$(gh auth token) npm run scan
+```
