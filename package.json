@@ -1,5 +1,5 @@
 {
-  "name": "upstream-watcher",
+  "name": "upstream-sentinel",
   "version": "0.0.0",
   "private": true,
   "description": "Watches upstream repositories for keyword mentions and breaking releases",

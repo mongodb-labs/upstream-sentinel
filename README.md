@@ -1,4 +1,4 @@
-# upstream-watcher
+# upstream-sentinel
 
 Watches public GitHub repositories once a day and posts a Slack summary of:
 
@@ -54,7 +54,7 @@ Behaviour changes that types and unit tests don't cover can be missed.
 Start a run with inputs to check one target without touching the config or saved state:
 
 ```sh
-gh api repos/OWNER/upstream-watcher/actions/workflows/watch.yml/dispatches \
+gh api repos/mongodb-labs/upstream-sentinel/actions/workflows/watch.yml/dispatches \
   -f ref=main \
   -f 'inputs[upstream]=openai/openai-agents-js' \
   -f 'inputs[package]=@openai/agents-core' \
@@ -82,6 +82,7 @@ Scheduled runs post when there is something new, plus every Monday to show the w
 - Dependents must be public and have a `package-lock.json` at the root.
 - Pull request review summaries aren't searched, only inline review comments.
 - In each discussion, the latest 50 comments and the latest 20 replies to each are searched.
+- This repository is public, so run reports, artifacts and saved state are too. Don't use confidential keywords.
 - In a public repository, GitHub disables schedules after 60 days without activity.
 
 ## Development

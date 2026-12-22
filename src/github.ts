@@ -6,7 +6,7 @@ function headers(): Record<string, string> {
   const token = process.env.GITHUB_TOKEN;
   return {
     accept: "application/vnd.github+json",
-    "user-agent": "upstream-watcher",
+    "user-agent": "upstream-sentinel",
     "x-github-api-version": "2022-11-28",
     ...(token ? { authorization: `Bearer ${token}` } : {}),
   };
