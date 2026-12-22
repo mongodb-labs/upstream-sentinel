@@ -1,0 +1,32 @@
+{
+  "version": 1,
+  "targets": {
+    "openai/openai-agents-js|@openai/agents-core|mongodb/openai-agents-js": {
+      "seen": {
+        "i:7183582788": {
+          "keywords": [
+            "SessionStore"
+          ],
+          "at": "2026-12-22T12:35:23.645Z"
+        }
+      },
+      "verdicts": [
+        {
+          "package": "@openai/agents-core",
+          "baseline": "0.23.2",
+          "candidate": "0.25.0",
+          "sha": "a04c72973070c4293e56f9543f41c4e1b81a5134",
+          "verdict": "suspect",
+          "reasons": [
+            "4 other exports removed or changed, none imported by the dependent repo",
+            "0.25.0 is outside the supported peer range >=0.22.0 <0.24.0",
+            "0.23.2 -> 0.25.0 is a breaking bump under semver",
+            "1 release note flagged for a removal, rename or breaking change"
+          ],
+          "at": "2026-12-22T12:35:23.645Z"
+        }
+      ],
+      "checkpoint": "2026-12-22T12:35:23.645Z"
+    }
+  }
+}
