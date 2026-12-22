@@ -20,8 +20,26 @@ type Manifest = Record<string, any>;
 
 const DTS = /\.d\.[mc]?ts$/;
 const printer = ts.createPrinter({ removeComments: true });
-const print = (node: ts.Node) =>
-  printer.printNode(ts.EmitHint.Unspecified, node, node.getSourceFile()).replace(/\s+/g, " ").trim();
+
+/** Prints on one line with union members sorted, because their order carries no meaning. */
+function print(node: ts.Node): string {
+  const source = node.getSourceFile();
+  const text = (n: ts.Node) => printer.printNode(ts.EmitHint.Unspecified, n, source).replace(/\s+/g, " ").trim();
+  const { transformed, dispose } = ts.transform(node, [
+    (context) => (root) => {
+      const visit = (n: ts.Node): ts.Node => {
+        const visited = ts.visitEachChild(n, visit, context);
+        if (!ts.isUnionTypeNode(visited)) return visited;
+        const sorted = visited.types.map((t) => [text(t), t] as const).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+        return ts.factory.createUnionTypeNode(sorted.map(([, t]) => t));
+      };
+      return visit(root);
+    },
+  ]);
+  const out = text(transformed[0]!);
+  dispose();
+  return out;
+}
 
 function typesOf(value: unknown): string | undefined {
   if (typeof value === "string") return DTS.test(value) ? value : undefined;

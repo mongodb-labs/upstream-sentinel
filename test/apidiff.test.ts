@@ -43,6 +43,12 @@ test("separates incompatible changes from additive ones", () => {
   assert.equal(diff.added, 1);
 });
 
+test("ignores the order of union members", () => {
+  const types = (body: string) => pkg({ "index.d.ts": `export declare function f(p?: ${body}): void; export type T = { a: ${body} };` });
+  assert.deepEqual(diffPackages(types("Span<any | 1> | Trace"), types("Trace | Span<1 | any>")).changes, []);
+  assert.equal(diffPackages(types("Span | Trace"), types("Span | Other")).changes.length, 2);
+});
+
 test("reports removed entry points and contract changes", () => {
   const files = { "index.d.ts": "export {};", "b.d.ts": "export {};" };
   const before = pkg(files, {

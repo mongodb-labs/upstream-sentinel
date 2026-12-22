@@ -34,6 +34,14 @@ test("a removed export is breaking only when it is imported from that entry poin
   assert.equal(uses(`import { Foo } from "p-other/sub";`), "suspect");
 });
 
+test("unused changes are called unused only when that is certain", () => {
+  const api = { changes: [{ kind: "changed" as const, name: "Foo", entries: ["."], details: ["x"] }], added: 0, contract: [], removedEntries: [] };
+  const reason = (text: string, sha?: string) => decide(release({ api, sha, usages: usagesIn(text, "a.ts", "p") }), checks("pass", "pass"), []).reasons[0]!;
+  assert.match(reason(`import { Bar } from "p";`, "s"), /none imported/);
+  assert.doesNotMatch(reason(`import * as p from "p";`, "s"), /none imported/);
+  assert.doesNotMatch(reason(""), /none imported/);
+});
+
 test("release note signals", () => {
   const body = "- Removed `x`\n- fix: typo\n- feat(core)!: new\n- A non-breaking tweak\n- y is no longer sent";
   assert.deepEqual(noteHits("1", body, "u").map((h) => h.line), ["Removed `x`", "feat(core)!: new", "y is no longer sent"]);

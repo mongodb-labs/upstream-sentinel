@@ -4,6 +4,12 @@ export function usagesOf(change: ApiChange, usages: Usage[]): Usage[] {
   return usages.filter((u) => u.name === change.name && change.entries.includes(u.entry));
 }
 
+/** False when unsure: with no dependent, or when it imports the whole module. */
+export function isUnused(change: ApiChange, r: ReleaseScan): boolean {
+  if (!r.sha || usagesOf(change, r.usages).length) return false;
+  return !r.usages.some((u) => u.name === "*" && change.entries.includes(u.entry));
+}
+
 const count = (n: number, noun: string) => `${n} ${noun}${n === 1 ? "" : "s"}`;
 
 /**
@@ -37,8 +43,11 @@ export function decide(r: ReleaseScan, verify: VerifyResult | undefined, errors:
     if (usedRemoved.length) breaking.push(`removed exports used here: ${usedRemoved.map((c) => c.name).join(", ")}`);
     // A changed signature is often compatible; the dependent's own checks decide whether it breaks.
     if (usedChanged.length) suspect.push(`changed exports used here: ${usedChanged.map((c) => c.name).join(", ")}`);
-    const unused = removed.length + changed.length - usedRemoved.length - usedChanged.length;
-    if (unused) suspect.push(`${count(unused, "other export")} removed or changed`);
+    const others = r.api.changes.filter((c) => !usagesOf(c, r.usages).length);
+    if (others.length) {
+      const note = others.every((c) => isUnused(c, r)) ? ", none imported by the dependent repo" : "";
+      suspect.push(`${count(others.length, "other export")} removed or changed${note}`);
+    }
     suspect.push(...r.api.contract);
   }
   if (r.outsidePeerRange) suspect.push(`${r.candidate} is outside the supported peer range ${r.outsidePeerRange}`);
